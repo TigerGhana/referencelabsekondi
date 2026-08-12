@@ -221,8 +221,8 @@
     <div class="eyebrow"><span class="dot"></span> WESTERN REGION HEALTH DIRECTORATE &nbsp;·&nbsp; CLINICAL ENGINEERING UNIT</div>
     <div class="hero-title-row">
       <div>
-        <h1>Public Health Reference Laboratory, Sekondi</h1>
-        <p class="sub">Live Equipment status — synced in real time.</p>
+        <h1>Public Health Reference Laboratory, Sekondi.</h1>
+        <p class="sub">Status of Equipment</p>
       </div>
       <div class="hero-right">
         <div class="admin-area" id="adminArea">
@@ -237,7 +237,7 @@
     </div>
   </div>
   <div class="vitals" id="vitalsStrip">
-    <div class="vital"><div class="vital-label"><span class="led neutral"></span>Total Equipment</div><div class="vital-value">—</div></div>
+    <div class="vital"><div class="vital-label"><span class="led neutral"></span>Total Assets</div><div class="vital-value">—</div></div>
     <div class="vital"><div class="vital-label"><span class="led neutral"></span>Functional</div><div class="vital-value">—</div></div>
     <div class="vital"><div class="vital-label"><span class="led neutral"></span>Non-Functional</div><div class="vital-value">—</div></div>
     <div class="vital"><div class="vital-label"><span class="led neutral"></span>Calibration Overdue</div><div class="vital-value">—</div></div>
@@ -257,7 +257,7 @@
 
   <section class="section">
     <div class="section-head">
-      <h2>Fleet Overview</h2>
+      <h2>Equipment Overview</h2>
       <span class="hint" id="overviewHint"></span>
     </div>
     <div class="panel-grid">
@@ -265,7 +265,7 @@
         <div class="donut-wrap"><svg id="donutChart" width="120" height="120" viewBox="0 0 120 120"></svg><div class="donut-legend" id="donutLegend"></div></div>
       </div>
       <div class="panel"><h3>Calibration Status</h3><div class="barlist calbar" id="calBarList"></div></div>
-      <div class="panel"><h3>Assets by Location</h3><div class="barlist" id="locBarList"></div></div>
+      <div class="panel"><h3>Equipment by Location</h3><div class="barlist" id="locBarList"></div></div>
       <div class="panel"><h3>Top Manufacturers</h3><div class="barlist" id="manBarList"></div></div>
     </div>
   </section>
@@ -286,7 +286,7 @@
 
   <section class="section">
     <div class="section-head">
-      <h2>Full Equipment Register</h2>
+      <h2>Full Equipment Inventory</h2>
       <span class="hint" id="registerHint">Click any row for full details</span>
     </div>
 
@@ -300,6 +300,9 @@
       <select id="filterCal"><option value="">All calibration statuses</option></select>
       <button class="btn-reset" id="resetFilters">Reset filters</button>
       <button class="btn-add" id="btnAddEquipment" style="display:none;">+ Add Equipment</button>
+      <button class="btn-secondary" id="btnExportExcel" style="display:none;">⬇ Export to Excel</button>
+      <button class="btn-secondary" id="btnImportExcel" style="display:none;">⬆ Import from Excel</button>
+      <input type="file" id="importFileInput" accept=".xlsx,.xls,.csv" style="display:none;">
     </div>
 
     <div class="result-count" id="resultCount"></div>
@@ -331,8 +334,8 @@
   </section>
 
   <div class="page-footer">
-    <span>Managed by Clinical Ebgineering Unit · <span id="footCount">—</span> Equipment on record</span>
-    <span>2026 · Realtime sync enabled</span>
+    <span>PHRL Dashboard — live equipment inventory · <span id="footCount">—</span> Equipment on record</span>
+    <span>Managed by Clinical Engineering Unit · Realtime sync enabled</span>
   </div>
 </div>
 
@@ -369,7 +372,19 @@
   </div>
 </div>
 
+<!-- Import preview modal -->
+<div class="modal-backdrop" id="importBackdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="importTitle" style="max-width:640px;">
+    <div class="modal-head">
+      <div><h2 id="importTitle">Import Preview</h2><div class="code" id="importSubtitle">Review before applying changes</div></div>
+      <button class="icon-btn close-btn" id="importClose" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="importBody"></div>
+  </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 (function(){
   "use strict";
@@ -846,15 +861,21 @@
     isAdmin = flag;
     var area = document.getElementById('adminArea');
     var addBtn = document.getElementById('btnAddEquipment');
+    var exportBtn = document.getElementById('btnExportExcel');
+    var importBtn = document.getElementById('btnImportExcel');
     if(isAdmin){
       area.innerHTML = '<span class="admin-badge">● Admin: '+esc(email||'')+'</span>'+
         '<button class="btn-admin" id="btnAdminLogout">Sign out</button>';
       document.getElementById('btnAdminLogout').addEventListener('click', doLogout);
       addBtn.style.display = 'inline-flex';
+      exportBtn.style.display = 'inline-flex';
+      importBtn.style.display = 'inline-flex';
     } else {
       area.innerHTML = '<button class="btn-admin" id="btnAdminLogin">🔒 Admin sign in</button>';
       document.getElementById('btnAdminLogin').addEventListener('click', openLogin);
       addBtn.style.display = 'none';
+      exportBtn.style.display = 'none';
+      importBtn.style.display = 'none';
     }
     renderTable(); // re-render in case modal edit affordances need it
   }
@@ -1134,6 +1155,263 @@
     var row = e.target.closest('.attn-row[data-id]');
     if(row) openModal(Number(row.getAttribute('data-id')));
   });
+
+  // =====================================================================
+  // EXCEL EXPORT / IMPORT
+  // Shared column map keeps export and import perfectly round-trip
+  // compatible: export writes these exact headers, import reads them back.
+  // =====================================================================
+  var EXCEL_COLUMNS = [
+    { header: 'ID (leave blank to add new)', field: 'id' },
+    { header: 'Equipment Name', field: 'name' },
+    { header: 'Location / Purpose', field: 'location' },
+    { header: 'Condition', field: 'condition' },
+    { header: 'Manufacturer', field: 'manufacturer' },
+    { header: 'Serial / Model No.', field: 'serial' },
+    { header: 'Equipment Code', field: 'code' },
+    { header: 'Owner', field: 'owner' },
+    { header: 'Installation Date', field: 'installDate' },
+    { header: 'Entry Into Service', field: 'entryDate' },
+    { header: 'Calibration Status', field: 'calibrationStatus' },
+    { header: 'Next Calibration', field: 'nextCalibration' },
+    { header: 'Last Service', field: 'lastService' },
+    { header: 'Serviced By', field: 'servicedBy' },
+    { header: 'Comment', field: 'comment' }
+  ];
+  var DATE_FIELDS = ['installDate', 'entryDate', 'nextCalibration'];
+
+  function fmtDateForExcel(v){
+    var d = parseISO(v);
+    return d ? d : (v || '');
+  }
+  function excelDateToISO(v){
+    if(v === null || v === undefined || v === '') return '';
+    if(v instanceof Date){
+      var y = v.getFullYear(), m = String(v.getMonth()+1).padStart(2,'0'), day = String(v.getDate()).padStart(2,'0');
+      return y + '-' + m + '-' + day;
+    }
+    var s = String(v).trim();
+    // Accept already-correct ISO strings, and common d/m/y or m/d/y typed-in variants.
+    if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    var m2 = /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/.exec(s);
+    if(m2){
+      var a = parseInt(m2[1],10), b = parseInt(m2[2],10), yr = m2[3];
+      // Ambiguous d/m vs m/d - if first part > 12 it must be a day.
+      var day2, mon2;
+      if(a > 12){ day2 = a; mon2 = b; } else { day2 = b; mon2 = a; }
+      return yr + '-' + String(mon2).padStart(2,'0') + '-' + String(day2).padStart(2,'0');
+    }
+    return s; // leave as-is; validation will flag it if unusable
+  }
+
+  function exportToExcel(){
+    try{
+      var rows = DATA.map(function(rec){
+        var row = {};
+        EXCEL_COLUMNS.forEach(function(col){
+          var v = rec[col.field];
+          if(DATE_FIELDS.indexOf(col.field) !== -1) v = fmtDateForExcel(v);
+          row[col.header] = (v === null || v === undefined) ? '' : v;
+        });
+        return row;
+      });
+      var ws = XLSX.utils.json_to_sheet(rows, { cellDates: true });
+      ws['!cols'] = EXCEL_COLUMNS.map(function(c){ return { wch: Math.max(14, c.header.length) }; });
+      var wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Equipment');
+      var today = new Date().toISOString().slice(0,10);
+      XLSX.writeFile(wb, 'CEU_Equipment_Export_' + today + '.xlsx');
+      showInfo('Export started - check your downloads.');
+    }catch(err){
+      console.error('export failed', describeError(err), err);
+      showError('Export failed: ' + describeError(err));
+    }
+  }
+  document.getElementById('btnExportExcel').addEventListener('click', exportToExcel);
+
+  // ---------- Import: parse -> validate -> preview -> confirm -> commit ----------
+  var pendingImport = null; // { toUpdate: [...], toInsert: [...], invalid: [...], dupWarnings: [...] }
+
+  document.getElementById('btnImportExcel').addEventListener('click', function(){
+    document.getElementById('importFileInput').click();
+  });
+  document.getElementById('importFileInput').addEventListener('change', function(e){
+    var file = e.target.files && e.target.files[0];
+    e.target.value = ''; // allow re-selecting the same file later
+    if(!file) return;
+    var reader = new FileReader();
+    reader.onload = function(ev){
+      try{
+        var wb = XLSX.read(ev.target.result, { type: 'array', cellDates: true });
+        var firstSheet = wb.SheetNames[0];
+        var rows = XLSX.utils.sheet_to_json(wb.Sheets[firstSheet], { defval: '' });
+        if(rows.length > 2000){
+          showError('That file has ' + rows.length + ' rows - imports are capped at 2000 at a time to keep things safe. Split it into smaller batches.');
+          return;
+        }
+        processImportRows(rows);
+      }catch(err){
+        console.error('import parse failed', describeError(err), err);
+        showError('Could not read that file: ' + describeError(err));
+      }
+    };
+    reader.onerror = function(){ showError('Could not read the selected file.'); };
+    reader.readAsArrayBuffer(file);
+  });
+
+  function processImportRows(rawRows){
+    var headerToField = {};
+    EXCEL_COLUMNS.forEach(function(c){ headerToField[c.header] = c.field; });
+
+    var toUpdate = [], toInsert = [], invalid = [];
+    var serialCounts = {};
+
+    rawRows.forEach(function(raw, idx){
+      var rowNum = idx + 2; // account for header row, 1-indexed display
+      var rec = {};
+      Object.keys(raw).forEach(function(h){
+        var field = headerToField[h];
+        if(!field) return;
+        var v = raw[h];
+        if(DATE_FIELDS.indexOf(field) !== -1){ rec[field] = excelDateToISO(v); }
+        else if(field === 'id'){ rec.id = (v === '' || v === null || v === undefined) ? null : Number(v); }
+        else { rec[field] = (typeof v === 'string') ? v.trim() : v; }
+      });
+
+      var errs = [];
+      if(!rec.name) errs.push('Equipment Name is required');
+      if(!rec.location) errs.push('Location / Purpose is required');
+      if(rec.condition && CONDITION_OPTIONS.indexOf(rec.condition) === -1) errs.push('Condition must be one of: ' + CONDITION_OPTIONS.join(', '));
+      if(rec.calibrationStatus && CAL_STATUS_OPTIONS.indexOf(rec.calibrationStatus) === -1) errs.push('Calibration Status must be one of: ' + CAL_STATUS_OPTIONS.join(', '));
+      DATE_FIELDS.forEach(function(f){
+        if(rec[f] && !/^\d{4}-\d{2}-\d{2}$/.test(rec[f])) errs.push(f + ' is not a recognizable date (' + rec[f] + ')');
+      });
+      if(rec.id !== null && rec.id !== undefined && (isNaN(rec.id) || rec.id <= 0)) errs.push('ID column has an invalid value');
+
+      if(!rec.condition) rec.condition = 'FUNCTIONAL';
+      if(!rec.calibrationStatus) rec.calibrationStatus = 'Not Specified';
+      if(!rec.manufacturer) rec.manufacturer = 'Unknown';
+
+      if(rec.serial && rec.serial.trim() && rec.serial.trim().toLowerCase() !== 'n/a'){
+        var key = rec.serial.trim().toLowerCase();
+        serialCounts[key] = (serialCounts[key] || 0) + 1;
+      }
+
+      if(errs.length){
+        invalid.push({ rowNum: rowNum, name: rec.name || '(blank)', errors: errs });
+        return;
+      }
+      if(rec.id){
+        var existing = findById(rec.id);
+        if(!existing){
+          invalid.push({ rowNum: rowNum, name: rec.name, errors: ['ID ' + rec.id + ' does not match any existing record - leave ID blank to add it as new instead'] });
+          return;
+        }
+        toUpdate.push(rec);
+      } else {
+        toInsert.push(rec);
+      }
+    });
+
+    var dupWarnings = Object.keys(serialCounts).filter(function(k){ return serialCounts[k] > 1; });
+    // Also flag serials that collide with existing DB rows not part of this import's updates
+    DATA.forEach(function(d){
+      if(!d.serial) return;
+      var key = d.serial.trim().toLowerCase();
+      if(key && serialCounts[key] && !toUpdate.some(function(r){ return r.id === d.id; })){
+        if(dupWarnings.indexOf(key) === -1) dupWarnings.push(key);
+      }
+    });
+
+    pendingImport = { toUpdate: toUpdate, toInsert: toInsert, invalid: invalid, dupWarnings: dupWarnings };
+    renderImportPreview();
+  }
+
+  function renderImportPreview(){
+    var body = document.getElementById('importBody');
+    var p = pendingImport;
+    var html = '<div class="kv-grid" style="margin-bottom:16px;">' +
+      '<div class="kv"><div class="k">Will Update</div><div class="v" style="color:var(--teal)">' + p.toUpdate.length + ' rows</div></div>' +
+      '<div class="kv"><div class="k">Will Add</div><div class="v" style="color:var(--ok)">' + p.toInsert.length + ' rows</div></div>' +
+      '<div class="kv span2"><div class="k">Will Skip (errors)</div><div class="v" style="color:' + (p.invalid.length ? 'var(--bad)' : 'var(--muted)') + '">' + p.invalid.length + ' rows</div></div>' +
+    '</div>';
+
+    if(p.dupWarnings.length){
+      html += '<div class="modal-alert">⚠ <div>' + p.dupWarnings.length + ' serial number(s) appear on more than one row (in this file and/or already in the database). This is allowed but worth double-checking.</div></div>';
+    }
+
+    if(p.invalid.length){
+      html += '<div style="max-height:180px; overflow-y:auto; border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:16px; font-size:12.5px;">' +
+        p.invalid.slice(0, 50).map(function(r){
+          return '<div style="margin-bottom:6px;"><strong>Row ' + r.rowNum + '</strong> (' + esc(r.name) + '): ' + esc(r.errors.join('; ')) + '</div>';
+        }).join('') +
+        (p.invalid.length > 50 ? '<div>...and ' + (p.invalid.length - 50) + ' more</div>' : '') +
+      '</div>';
+    }
+
+    var totalValid = p.toUpdate.length + p.toInsert.length;
+    html += '<div class="modal-actions"><div class="left"></div><div class="right">' +
+      '<button class="btn-secondary" id="importCancelBtn">Cancel</button>' +
+      '<button class="btn-primary" id="importConfirmBtn"' + (totalValid === 0 ? ' disabled' : '') + '>Import ' + totalValid + ' row' + (totalValid===1?'':'s') + '</button>' +
+    '</div></div>';
+
+    body.innerHTML = html;
+    document.getElementById('importCancelBtn').addEventListener('click', closeImportModal);
+    document.getElementById('importConfirmBtn').addEventListener('click', commitImport);
+    document.getElementById('importSubtitle').textContent = (p.toUpdate.length + p.toInsert.length) + ' valid row(s) of ' + (p.toUpdate.length + p.toInsert.length + p.invalid.length) + ' read from file';
+    document.getElementById('importBackdrop').classList.add('open');
+  }
+
+  function closeImportModal(){
+    document.getElementById('importBackdrop').classList.remove('open');
+    pendingImport = null;
+  }
+  document.getElementById('importClose').addEventListener('click', closeImportModal);
+  document.getElementById('importBackdrop').addEventListener('click', function(e){ if(e.target === this) closeImportModal(); });
+
+  async function commitImport(){
+    var p = pendingImport;
+    if(!p) return;
+    var btn = document.getElementById('importConfirmBtn');
+    btn.disabled = true; btn.textContent = 'Importing…';
+
+    var okCount = 0, failCount = 0, failDetails = [];
+
+    for(var i = 0; i < p.toUpdate.length; i++){
+      var rec = p.toUpdate[i];
+      var id = rec.id;
+      var row = toDbRow(rec);
+      try{
+        var res = await sb.from('equipment').update(row).eq('id', id);
+        if(res.error) throw res.error;
+        okCount++;
+      }catch(err){
+        failCount++;
+        failDetails.push('Update ID ' + id + ': ' + describeError(err));
+      }
+    }
+    for(var j = 0; j < p.toInsert.length; j++){
+      var newRec = p.toInsert[j];
+      var newRow = toDbRow(newRec);
+      try{
+        var res2 = await sb.from('equipment').insert(newRow);
+        if(res2.error) throw res2.error;
+        okCount++;
+      }catch(err2){
+        failCount++;
+        failDetails.push('Add "' + newRec.name + '": ' + describeError(err2));
+      }
+    }
+
+    closeImportModal();
+    await loadEquipment();
+
+    if(failCount === 0){
+      showInfo('Import complete: ' + okCount + ' row(s) applied successfully.');
+    } else {
+      showError('Import finished with issues: ' + okCount + ' succeeded, ' + failCount + ' failed. ' + failDetails.slice(0,3).join(' | '));
+    }
+  }
 
   // ---------- Boot ----------
   (async function boot(){
