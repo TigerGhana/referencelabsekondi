@@ -222,7 +222,7 @@
     <div class="hero-title-row">
       <div>
         <h1>Public Health Reference Laboratory, Sekondi.</h1>
-        <p class="sub">Status of Equipment</p>
+        <p class="sub">Live equipment status of equipment with Inventory Dashboard </p>
       </div>
       <div class="hero-right">
         <div class="admin-area" id="adminArea">
@@ -237,7 +237,7 @@
     </div>
   </div>
   <div class="vitals" id="vitalsStrip">
-    <div class="vital"><div class="vital-label"><span class="led neutral"></span>Total Assets</div><div class="vital-value">—</div></div>
+    <div class="vital"><div class="vital-label"><span class="led neutral"></span>Total Equipment</div><div class="vital-value">—</div></div>
     <div class="vital"><div class="vital-label"><span class="led neutral"></span>Functional</div><div class="vital-value">—</div></div>
     <div class="vital"><div class="vital-label"><span class="led neutral"></span>Non-Functional</div><div class="vital-value">—</div></div>
     <div class="vital"><div class="vital-label"><span class="led neutral"></span>Calibration Overdue</div><div class="vital-value">—</div></div>
@@ -257,7 +257,7 @@
 
   <section class="section">
     <div class="section-head">
-      <h2>Equipment Overview</h2>
+      <h2>Status Overview</h2>
       <span class="hint" id="overviewHint"></span>
     </div>
     <div class="panel-grid">
@@ -334,8 +334,8 @@
   </section>
 
   <div class="page-footer">
-    <span>PHRL Dashboard — live equipment inventory · <span id="footCount">—</span> Equipment on record</span>
-    <span>Managed by Clinical Engineering Unit · Realtime sync enabled</span>
+    <span>Managed by Clinical Engineering Unit — live equipment inventory · <span id="footCount">—</span> assets on record</span>
+    <span>Backend: Supabase (Postgres + RLS) · Realtime sync enabled</span>
   </div>
 </div>
 
@@ -1204,6 +1204,8 @@
     return s; // leave as-is; validation will flag it if unusable
   }
 
+  var TEXT_FORCE_FIELDS = ['serial', 'code']; // identifier columns that can look purely numeric
+
   function exportToExcel(){
     try{
       var rows = DATA.map(function(rec){
@@ -1217,6 +1219,21 @@
       });
       var ws = XLSX.utils.json_to_sheet(rows, { cellDates: true });
       ws['!cols'] = EXCEL_COLUMNS.map(function(c){ return { wch: Math.max(14, c.header.length) }; });
+      // Force identifier columns to text type so Excel never reinterprets a
+      // numeric-looking serial/code as a number - this is what caused
+      // rec.serial.trim() to fail on a later re-import of an unmodified cell.
+      TEXT_FORCE_FIELDS.forEach(function(field){
+        var colIdx = EXCEL_COLUMNS.findIndex(function(c){ return c.field === field; });
+        if(colIdx === -1) return;
+        for(var r = 0; r < rows.length; r++){
+          var ref = XLSX.utils.encode_cell({ r: r + 1, c: colIdx });
+          var cell = ws[ref];
+          if(cell && cell.v !== undefined && cell.v !== null && cell.v !== ''){
+            cell.t = 's';
+            cell.v = String(cell.v);
+          }
+        }
+      });
       var wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Equipment');
       var today = new Date().toISOString().slice(0,10);
@@ -1275,7 +1292,7 @@
         var v = raw[h];
         if(DATE_FIELDS.indexOf(field) !== -1){ rec[field] = excelDateToISO(v); }
         else if(field === 'id'){ rec.id = (v === '' || v === null || v === undefined) ? null : Number(v); }
-        else { rec[field] = (typeof v === 'string') ? v.trim() : v; }
+        else { rec[field] = (v === null || v === undefined) ? '' : String(v).trim(); }
       });
 
       var errs = [];
@@ -1317,7 +1334,7 @@
     // Also flag serials that collide with existing DB rows not part of this import's updates
     DATA.forEach(function(d){
       if(!d.serial) return;
-      var key = d.serial.trim().toLowerCase();
+      var key = String(d.serial).trim().toLowerCase();
       if(key && serialCounts[key] && !toUpdate.some(function(r){ return r.id === d.id; })){
         if(dupWarnings.indexOf(key) === -1) dupWarnings.push(key);
       }
@@ -1358,7 +1375,7 @@
     body.innerHTML = html;
     document.getElementById('importCancelBtn').addEventListener('click', closeImportModal);
     document.getElementById('importConfirmBtn').addEventListener('click', commitImport);
-    document.getElementById('importSubtitle').textContent = (p.toUpdate.length + p.toInsert.length) + ' valid row(s) of ' + (p.toUpdate.length + p.toInsert.length + p.invalid.length) + ' read from file';
+    setText('importSubtitle', (p.toUpdate.length + p.toInsert.length) + ' valid row(s) of ' + (p.toUpdate.length + p.toInsert.length + p.invalid.length) + ' read from file');
     document.getElementById('importBackdrop').classList.add('open');
   }
 
